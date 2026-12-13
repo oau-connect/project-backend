@@ -1,0 +1,74 @@
+{
+  "tutors": [
+    {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "email": "tutor.one@oauconnect.test",
+      "password": "DemoTutor123!",
+      "full_name": "Demo Tutor One",
+      "phone": "08000000001",
+      "display_name": "Tutor One",
+      "bio": "Demonstration tutor profile"
+    }
+  ],
+  "students": [
+    {
+      "id": "20000000-0000-4000-8000-000000000001",
+      "email": "student.100@oauconnect.test",
+      "password": "DemoStudent123!",
+      "full_name": "Demo 100 Level Student",
+      "phone": "08000000002",
+      "student_code": "OAUC-DEMO01",
+      "faculty": "Technology",
+      "department": "Computer Science and Engineering",
+      "level": 100,
+      "courses": ["CPE101", "MTH101"]
+    },
+    {
+      "id": "20000000-0000-4000-8000-000000000002",
+      "email": "student.500@oauconnect.test",
+      "password": "DemoStudent123!",
+      "full_name": "Demo 500 Level Student",
+      "phone": "08000000003",
+      "student_code": "OAUC-DEMO05",
+      "faculty": "Technology",
+      "department": "Computer Science and Engineering",
+      "level": 500,
+      "courses": ["CPE501"]
+    }
+  ],
+  "tutorials": [
+    {
+      "id": "30000000-0000-4000-8000-000000000001",
+      "tutor_email": "tutor.one@oauconnect.test",
+      "title": "Introduction to Computing",
+      "description": "A demonstration tutorial record.",
+      "course_code": "CPE101",
+      "price_kobo": 500000,
+      "billing_period_days": 30,
+      "capacity": 50,
+      "status": "published",
+      "schedule_slots": [
+        { "day_of_week": 1, "start_time": "10:00", "end_time": "12:00", "location": "Engineering Lecture Theatre" }
+      ]
+    }
+  ],
+  "news_posts": [
+    {
+      "id": "40000000-0000-4000-8000-000000000001",
+      "author_email": "tutor.one@oauconnect.test",
+      "title": "Welcome to OAU Connect",
+      "body": "This is a general demonstration news post.",
+      "scope": "general",
+      "levels": []
+    },
+    {
+      "id": "40000000-0000-4000-8000-000000000002",
+      "author_email": "tutor.one@oauconnect.test",
+      "title": "CPE 500 Level Notice",
+      "body": "This notice is intended for 500-level students.",
+      "scope": "course",
+      "course_code": "CPE501",
+      "levels": [500]
+    }
+  ]
+}

@@ -103,3 +103,46 @@ Updates accept any subset of tutorial fields. If `schedule_slots` is included, i
 The browse endpoint returns published tutorials only and supports `search`, `courseCode`, `minPrice`, `maxPrice`, `page`, and `limit`. Price filters are integer kobo, consistent with the database convention. `GET /tutorials/:id` returns the tutor name, schedule slots and the requesting student's enrolment status (or `null` for tutors / students without an enrolment).
 
 Validation rejects negative or fractional prices, invalid day numbers, malformed times, end times that are not later than start times, and overlapping slots on the same day in the submitted schedule. Ownership is checked before a tutor can update, publish or close a tutorial.
+
+## Stage 3 — News feed and demo seed
+
+### News endpoints
+
+All routes use the `/api/v1` prefix:
+
+| Method | Endpoint | Access |
+|---|---|---|
+| POST | `/news` | Tutor or admin |
+| GET | `/news` | Student |
+
+`POST /news` accepts `title`, `body`, `scope` (`general`, `faculty`, `department`, or `course`), optional `faculty`, `department`, `course_code`, and optional `levels` (an array containing only 100, 200, 300, 400 or 500). The target field is required for `faculty`, `department`, and `course` scopes. An omitted `levels` value defaults to an empty array.
+
+`GET /news?page=1&limit=20` returns the student's targeted feed, newest first, with `items`, `page`, `limit`, and `total`. A post is included only when both conditions hold:
+
+1. Scope matches: general always matches; faculty and department require exact equality with the student's profile; course requires the post's course code to occur in the student's `courses` array.
+2. Level matches: the post's `levels` array is empty or contains the student's level.
+
+The feed query combines those conditions with AND. Students cannot create posts.
+
+### Demo seed
+
+The default demo data lives in `prisma/seed-data/demo.json`. Edit or replace that JSON file to supply your own tutors, students, tutorials, schedule slots and news posts. IDs in the JSON should be valid UUIDs and email references must point to a tutor/author in the same file.
+
+```bash
+npm run seed
+```
+
+To use a different JSON file, set `SEED_DATA_FILE`:
+
+```bash
+SEED_DATA_FILE=prisma/seed-data/my-data.json npm run seed
+```
+
+The seed uses upserts for users, profiles, tutorials and news posts, so rerunning it updates records with matching emails/IDs. It replaces each seeded tutorial's schedule slots. Demo login credentials are included in the JSON and must be changed before using this seed outside local development.
+
+### Stage 3 tests
+
+```bash
+npm test -- tests/news.test.ts
+npm test
+```
