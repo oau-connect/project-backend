@@ -146,3 +146,19 @@ The seed uses upserts for users, profiles, tutorials and news posts, so rerunnin
 npm test -- tests/news.test.ts
 npm test
 ```
+
+## Stage 4 – Novac and enrolment payments
+
+### Configuration
+
+Set `NOVAC_MOCK=true` for local development. The mock client creates local checkout URLs and supports `setPaymentResult(reference, 'successful' | 'failed' | 'abandoned')` for developer/test control. Set `NOVAC_MOCK=false` and provide `NOVAC_PUBLIC_KEY` and `NOVAC_SECRET_KEY` to use Novac. `SPLIT_ENABLED=false` omits split instructions while continuing to calculate and store the platform commission. `PLATFORM_FEE_PERCENT` defaults to `10`.
+
+### Endpoints
+
+- `POST /api/v1/tutor/payout-account` (tutor): `{ "bank_code": "058", "account_number": "0123456789", "account_name": "Account Name" }`. Creates/reuses a Novac sub-settlement reference and stores the payout details.
+- `POST /api/v1/tutorials/:id/enrol` (student): starts a new enrolment or renewal and returns `{ enrolmentId, reference, checkoutUrl }`.
+- `GET /api/v1/payments/:reference/status` (student, owner only): returns `paymentStatus`, `enrolmentStatus`, and `paidUntil`. Pending payments older than 20 seconds are verified before responding.
+
+The fee is calculated in integer kobo: `round(amount_kobo * PLATFORM_FEE_PERCENT / 100)`, with the remainder assigned to the tutor. For example, a ₦100.00 tutorial at 10% has a ₦10.00 platform fee and ₦90.00 tutor share. Split details are sent only when `SPLIT_ENABLED=true`.
+
+The Novac real client uses `POST /api/v1/split-payment`, `POST /api/v1/initiate`, and `GET /api/v1/checkout/:reference/verify` as described in Section 6 of the project specification. The redirect URL is currently `FRONTEND_URL`; update that configuration if the frontend supplies a dedicated payment-return URL.

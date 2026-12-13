@@ -9,7 +9,12 @@ const envSchema = z.object({
   JWT_EXPIRES_IN: z.string().default('1d'),
   FRONTEND_URL: z.string().url().default('http://localhost:5173'),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
-  BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12)
+  BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
+  NOVAC_MOCK: z.string().default('true').transform((value) => value.toLowerCase() === 'true'),
+  NOVAC_PUBLIC_KEY: z.string().optional(),
+  NOVAC_SECRET_KEY: z.string().optional(),
+  SPLIT_ENABLED: z.string().default('false').transform((value) => value.toLowerCase() === 'true'),
+  PLATFORM_FEE_PERCENT: z.coerce.number().min(0).max(100).default(10)
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -11,6 +11,8 @@ import { profileRouter } from './modules/profiles/profile.routes';
 import { healthRouter } from './modules/health/health.routes';
 import { tutorialRouter } from './modules/tutorials/tutorial.routes';
 import { newsRouter } from './modules/news/news.routes';
+import { enrolmentRouter } from './modules/enrolments/enrolment.routes';
+import { paymentRouter } from './modules/payments/payment.routes';
 
 export const app = express();
 app.set('trust proxy', env.TRUST_PROXY_HOPS);
@@ -26,6 +28,8 @@ app.use('/api/v1/auth', authRouter);
 app.use('/api/v1', profileRouter);
 app.use('/api/v1', tutorialRouter);
 app.use('/api/v1', newsRouter);
+app.use('/api/v1', enrolmentRouter);
+app.use('/api/v1', paymentRouter);
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Route not found' } });
