@@ -14,6 +14,7 @@ import { newsRouter } from './modules/news/news.routes';
 import { enrolmentRouter } from './modules/enrolments/enrolment.routes';
 import { paymentRouter } from './modules/payments/payment.routes';
 import { webhookRouter } from './modules/payments/webhook.routes';
+import { checkinRouter } from './modules/checkin/checkin.routes';
 
 export const app = express();
 app.set('trust proxy', env.TRUST_PROXY_HOPS);
@@ -32,6 +33,7 @@ app.use('/api/v1', newsRouter);
 app.use('/api/v1', enrolmentRouter);
 app.use('/api/v1', paymentRouter);
 app.use('/api/v1', webhookRouter);
+app.use('/api/v1', checkinRouter);
 
 app.use((_req, res) => {
   res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Route not found' } });

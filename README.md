@@ -181,3 +181,22 @@ TRUST_PROXY_HOPS=0
 ```
 
 Run Stage 5 tests with `npm test -- tests/payment-webhook.test.ts`.
+
+## Stage 6: timetable, digital ID and check-in
+
+Set `ID_SIGNING_SECRET` to a long, random secret (at least 32 characters) in `.env`. Keep it stable: changing it invalidates previously issued QR codes. The signed code format is `student_code.signature`, where the signature is HMAC-SHA256 encoded as base64url.
+
+Student endpoints (Bearer token required):
+
+- `GET /api/v1/me/timetable` — active enrolments' schedule slots grouped by `dayOfWeek` (0 Sunday through 6 Saturday). Enrolments whose `paidUntil` has passed are marked `expired` when read.
+- `GET /api/v1/me/id` — returns `fullName`, `level`, `department`, `studentCode`, `qrCode`, `status` and `paidUntil`. `status` is `active` when at least one enrolment is currently paid, otherwise `inactive`; `paidUntil` is the latest active enrolment expiry.
+- `GET /api/v1/me/reminders` — active enrolments expiring within the next seven days, earliest expiry first.
+
+Tutor endpoints (Bearer token required):
+
+- `POST /api/v1/checkin` with `{ "code": "<qrCode>", "tutorialId": "<uuid>" }`.
+- `POST /api/v1/checkin/manual` with `{ "studentCode": "OAUC-XXXXXX", "tutorialId": "<uuid>" }` (or use `studentId` instead of `studentCode`).
+
+Both check-in endpoints return `{ allowed, reason, student }`. A denied check-in uses one of `INVALID_CODE`, `NOT_YOUR_TUTORIAL`, `NOT_ENROLLED`, `EXPIRED` or `ALREADY_CHECKED_IN`. Successful check-ins are recorded as `qr` or `manual`; a student can only be checked in once per tutorial per UTC calendar date.
+
+Run the Stage 6 tests with `npm test -- tests/checkin.test.ts` and the complete suite with `npm test`.
