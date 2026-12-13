@@ -81,3 +81,25 @@ See `.env.example`. `TRUST_PROXY_HOPS` is numeric and defaults to `0`; do not se
 2. Run the migration and start the API.
 3. Test signup/login and the authenticated profile endpoints with a REST client.
 4. Keep `.env` and all real secrets out of version control.
+
+## Stage 2 — Tutorials
+
+The tutorial API is available under `/api/v1`:
+
+| Method | Endpoint | Access |
+|---|---|---|
+| GET | `/tutorials` | Student, tutor |
+| GET | `/tutorials/:id` | Student, tutor |
+| POST | `/tutorials` | Tutor |
+| PATCH | `/tutorials/:id` | Owning tutor |
+| POST | `/tutorials/:id/publish` | Owning tutor |
+| POST | `/tutorials/:id/close` | Owning tutor |
+| GET | `/tutor/tutorials` | Tutor |
+
+Create payloads use `title`, `description`, optional `course_code`, `price_kobo`, `billing_period_days`, optional nullable `capacity`, and `schedule_slots`. Each slot has `day_of_week` (0 Sunday through 6 Saturday), `start_time`, `end_time` (`HH:MM`) and `location`.
+
+Updates accept any subset of tutorial fields. If `schedule_slots` is included, it replaces the tutorial's existing slots; omitting it leaves existing slots unchanged. New tutorials start as `draft`. A tutor must have bank code, account number and account name saved on their tutor profile before publishing a paid tutorial, as required by the endpoint specification.
+
+The browse endpoint returns published tutorials only and supports `search`, `courseCode`, `minPrice`, `maxPrice`, `page`, and `limit`. Price filters are integer kobo, consistent with the database convention. `GET /tutorials/:id` returns the tutor name, schedule slots and the requesting student's enrolment status (or `null` for tutors / students without an enrolment).
+
+Validation rejects negative or fractional prices, invalid day numbers, malformed times, end times that are not later than start times, and overlapping slots on the same day in the submitted schedule. Ownership is checked before a tutor can update, publish or close a tutorial.
