@@ -162,3 +162,22 @@ Set `NOVAC_MOCK=true` for local development. The mock client creates local check
 The fee is calculated in integer kobo: `round(amount_kobo * PLATFORM_FEE_PERCENT / 100)`, with the remainder assigned to the tutor. For example, a ₦100.00 tutorial at 10% has a ₦10.00 platform fee and ₦90.00 tutor share. Split details are sent only when `SPLIT_ENABLED=true`.
 
 The Novac real client uses `POST /api/v1/split-payment`, `POST /api/v1/initiate`, and `GET /api/v1/checkout/:reference/verify` as described in Section 6 of the project specification. The redirect URL is currently `FRONTEND_URL`; update that configuration if the frontend supplies a dedicated payment-return URL.
+
+
+## Stage 5: Novac webhook processing and payment recovery
+
+- `POST /api/v1/webhooks/novac` accepts only requests whose resolved client IP is in `NOVAC_WEBHOOK_IPS` (comma-separated; defaults to `18.233.137.110`). Configure `TRUST_PROXY_HOPS` to the exact number of trusted proxies in front of Express. The app uses this numeric value; do not set Express trust proxy to `true`.
+- Webhook bodies are treated as notifications only. For known references, the backend calls Novac verification and confirms only when the verified reference, amount, currency (`NGN`) and environment domain (`test` in development/test, `live` in production) all match the saved payment.
+- Every webhook and verification attempt is written to `payment_events`. Unknown references are logged and acknowledged with HTTP 200. Duplicate successful notifications do not grant a second billing period. Failed and abandoned outcomes can later become successful after a fresh valid verification.
+- A verified reversal notification for a previously successful payment marks the payment `reversed`, the enrolment `refunded`, and sets `paid_until` to the current time.
+- A recheck runs every minute for `initiated`/`pending` payments older than 30 seconds and younger than 24 hours. The server stops the timer during graceful shutdown.
+- `POST /api/v1/dev/mock-payment` is available only outside production when `NOVAC_MOCK=true`. Send `{ "reference": "...", "status": "successful" }` (or `failed`, `abandoned`, `pending`) to trigger a mock verification and apply its result.
+
+Stage 5 environment settings:
+
+```env
+NOVAC_WEBHOOK_IPS=18.233.137.110
+TRUST_PROXY_HOPS=0
+```
+
+Run Stage 5 tests with `npm test -- tests/payment-webhook.test.ts`.

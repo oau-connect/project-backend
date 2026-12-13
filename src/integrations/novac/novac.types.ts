@@ -45,4 +45,5 @@ export interface NovacClient {
   createPayoutAccount(input: CreatePayoutAccountInput): Promise<CreatePayoutAccountResult>;
   startCheckout(input: StartCheckoutInput): Promise<StartCheckoutResult>;
   verifyPayment(reference: string): Promise<VerifyPaymentResult>;
+  setPaymentResult?(reference: string, status: NovacPaymentStatus): void;
 }

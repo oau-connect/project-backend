@@ -13,6 +13,7 @@ const envSchema = z.object({
   NOVAC_MOCK: z.string().default('true').transform((value) => value.toLowerCase() === 'true'),
   NOVAC_PUBLIC_KEY: z.string().optional(),
   NOVAC_SECRET_KEY: z.string().optional(),
+  NOVAC_WEBHOOK_IPS: z.string().default('18.233.137.110'),
   SPLIT_ENABLED: z.string().default('false').transform((value) => value.toLowerCase() === 'true'),
   PLATFORM_FEE_PERCENT: z.coerce.number().min(0).max(100).default(10)
 });
