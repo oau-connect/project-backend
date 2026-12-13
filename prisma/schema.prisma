@@ -1,0 +1,208 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  student
+  tutor
+  admin
+}
+
+enum TutorialStatus {
+  draft
+  published
+  closed
+}
+
+enum EnrolmentStatus {
+  pending
+  active
+  expired
+  cancelled
+  refunded
+}
+
+enum PaymentStatus {
+  initiated
+  pending
+  successful
+  failed
+  abandoned
+  reversed
+}
+
+enum PaymentEventSource {
+  webhook
+  verify
+  recheck
+}
+
+enum AttendanceMethod {
+  qr
+  manual
+}
+
+enum NewsScope {
+  general
+  faculty
+  department
+  course
+}
+
+model User {
+  id           String        @id @default(uuid()) @db.Uuid
+  email        String        @unique
+  passwordHash String        @map("password_hash")
+  fullName     String        @map("full_name")
+  phone        String?
+  role         UserRole
+  studentCode  String?       @unique @map("student_code")
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  studentProfile StudentProfile?
+  tutorProfile   TutorProfile?
+  tutorials      Tutorial[]  @relation("TutorTutorials")
+  studentEnrolments Enrolment[] @relation("StudentEnrolments")
+  newsPosts      NewsPost[]  @relation("NewsAuthors")
+
+  @@map("users")
+}
+
+model StudentProfile {
+  userId     String  @id @map("user_id") @db.Uuid
+  faculty    String?
+  department String?
+  level      Int?
+  courses    String[] @default([])
+  user       User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("student_profiles")
+}
+
+model TutorProfile {
+  userId                String  @id @map("user_id") @db.Uuid
+  displayName           String? @map("display_name")
+  bio                   String?
+  bankCode              String? @map("bank_code")
+  accountNumber         String? @map("account_number")
+  accountName           String? @map("account_name")
+  splitPaymentReference String? @map("split_payment_reference")
+  isVerified            Boolean @default(false) @map("is_verified")
+  user                  User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("tutor_profiles")
+}
+
+model Tutorial {
+  id               String           @id @default(uuid()) @db.Uuid
+  tutorId          String           @map("tutor_id") @db.Uuid
+  title            String
+  description      String
+  courseCode       String?          @map("course_code")
+  priceKobo        Int              @map("price_kobo")
+  billingPeriodDays Int             @map("billing_period_days")
+  capacity         Int?
+  status           TutorialStatus   @default(draft)
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  tutor            User             @relation("TutorTutorials", fields: [tutorId], references: [id])
+  scheduleSlots    ScheduleSlot[]
+  enrolments       Enrolment[]
+  attendance       Attendance[]
+
+  @@map("tutorials")
+}
+
+model ScheduleSlot {
+  id          String   @id @default(uuid()) @db.Uuid
+  tutorialId  String   @map("tutorial_id") @db.Uuid
+  dayOfWeek   Int      @map("day_of_week")
+  startTime   String   @map("start_time")
+  endTime     String   @map("end_time")
+  location    String
+  tutorial    Tutorial @relation(fields: [tutorialId], references: [id], onDelete: Cascade)
+
+  @@map("schedule_slots")
+}
+
+model Enrolment {
+  id         String          @id @default(uuid()) @db.Uuid
+  tutorialId String          @map("tutorial_id") @db.Uuid
+  studentId  String          @map("student_id") @db.Uuid
+  status     EnrolmentStatus @default(pending)
+  paidUntil  DateTime?       @map("paid_until") @db.Timestamptz(6)
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  tutorial   Tutorial        @relation(fields: [tutorialId], references: [id])
+  student    User            @relation("StudentEnrolments", fields: [studentId], references: [id])
+  payments   Payment[]
+  attendance Attendance[]
+
+  @@unique([tutorialId, studentId])
+  @@map("enrolments")
+}
+
+model Payment {
+  id                String        @id @default(uuid()) @db.Uuid
+  enrolmentId       String        @map("enrolment_id") @db.Uuid
+  reference         String        @unique
+  amountKobo        Int           @map("amount_kobo")
+  currency          String        @default("NGN")
+  status            PaymentStatus @default(initiated)
+  platformFeeKobo   Int           @map("platform_fee_kobo")
+  tutorShareKobo    Int           @map("tutor_share_kobo")
+  checkoutUrl       String?       @map("checkout_url")
+  periodDaysGranted Int           @map("period_days_granted")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  confirmedAt       DateTime?     @map("confirmed_at") @db.Timestamptz(6)
+  enrolment         Enrolment     @relation(fields: [enrolmentId], references: [id])
+  events            PaymentEvent[]
+
+  @@map("payments")
+}
+
+model PaymentEvent {
+  id         String            @id @default(uuid()) @db.Uuid
+  paymentId  String?           @map("payment_id") @db.Uuid
+  reference  String
+  source     PaymentEventSource
+  rawPayload Json              @map("raw_payload")
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  payment    Payment?          @relation(fields: [paymentId], references: [id])
+
+  @@map("payment_events")
+}
+
+model Attendance {
+  id          String           @id @default(uuid()) @db.Uuid
+  enrolmentId String           @map("enrolment_id") @db.Uuid
+  tutorialId  String           @map("tutorial_id") @db.Uuid
+  studentId   String           @map("student_id") @db.Uuid
+  recordedBy  String           @map("recorded_by") @db.Uuid
+  method      AttendanceMethod
+  classDate   DateTime         @map("class_date") @db.Date
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  enrolment   Enrolment        @relation(fields: [enrolmentId], references: [id])
+  tutorial    Tutorial         @relation(fields: [tutorialId], references: [id])
+
+  @@unique([enrolmentId, classDate])
+  @@map("attendance")
+}
+
+model NewsPost {
+  id         String    @id @default(uuid()) @db.Uuid
+  authorId   String    @map("author_id") @db.Uuid
+  title      String
+  body       String
+  scope      NewsScope
+  faculty    String?
+  department String?
+  courseCode String?   @map("course_code")
+  levels     Int[]     @default([])
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  author     User      @relation("NewsAuthors", fields: [authorId], references: [id])
+
+  @@map("news_posts")
+}

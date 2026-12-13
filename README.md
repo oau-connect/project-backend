@@ -1,2 +1,83 @@
-# project-backend
-Backend of oau connect app
+# OAU Connect API — Stage 1
+
+Stage 1 provides the TypeScript/Express foundation, PostgreSQL/Prisma schema and initial migration, configuration, common error handling, authentication, role middleware, profiles and health endpoint. Later-stage product features are intentionally not implemented.
+
+## Requirements
+
+- Node.js 20+
+- PostgreSQL 14+
+- npm
+
+## 1. Install
+
+```bash
+npm install
+cp .env.example .env
+```
+
+Set `DATABASE_URL` to your PostgreSQL database and replace `JWT_SECRET` with a random secret of at least 32 characters. Do not commit `.env`.
+
+## 2. Create the database and run migrations
+
+Create a PostgreSQL database named `oau_connect` (or update `DATABASE_URL`), then run:
+
+```bash
+npx prisma generate
+npx prisma migrate dev --name stage1_initial
+```
+
+The initial migration is included in `prisma/migrations`. For an existing deployment, use `npm run prisma:deploy` instead of `migrate dev`.
+
+## 3. Run the API
+
+```bash
+npm run dev
+```
+
+The default port is `3000`. The API prefix is `/api/v1`.
+
+## Endpoints in Stage 1
+
+- `GET /api/v1/health` — public health check.
+- `POST /api/v1/auth/signup` — public student/tutor signup. Body: `{ "email", "password", "full_name", "phone?", "role": "student" | "tutor" }`.
+- `POST /api/v1/auth/login` — public login. Body: `{ "email", "password" }`.
+- `GET /api/v1/me` — authenticated profile and account details.
+- `PATCH /api/v1/me/profile` — authenticated role-specific profile update.
+
+Student profile fields: `faculty`, `department`, `level` (100/200/300/400/500), `courses` (course-code array).
+
+Tutor profile fields: `display_name`, `bio`, `bank_code`, `account_number`, `account_name`.
+
+Pass the JWT as `Authorization: Bearer <token>`. Signup and login return `{ success: true, data: { user, token } }`. Errors use `{ success: false, error: { code, message } }`.
+
+Public signup cannot create admin accounts. Admin account provisioning is intentionally outside Stage 1's public API.
+
+## 4. Tests
+
+Create a separate test database and set `DATABASE_URL` to it before running tests. Then apply the migration and run:
+
+```bash
+npx prisma migrate deploy
+npm test
+```
+
+The tests use the database configured by `DATABASE_URL` and clear their test records before each test. Do not point the test suite at production data.
+
+## Useful commands
+
+```bash
+npm run typecheck
+npm run build
+npx prisma studio
+```
+
+## Environment variables
+
+See `.env.example`. `TRUST_PROXY_HOPS` is numeric and defaults to `0`; do not set Express `trust proxy` to `true`.
+
+## Manual checks
+
+1. Provision PostgreSQL and configure `.env`.
+2. Run the migration and start the API.
+3. Test signup/login and the authenticated profile endpoints with a REST client.
+4. Keep `.env` and all real secrets out of version control.
