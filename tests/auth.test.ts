@@ -5,6 +5,7 @@ import { prisma } from '../src/common/database/prisma';
 import { env } from '../src/common/config/env';
 
 beforeEach(async () => {
+  await prisma.refreshSession.deleteMany();
   await prisma.paymentEvent.deleteMany();
   await prisma.payment.deleteMany();
   await prisma.attendance.deleteMany();
@@ -22,12 +23,14 @@ afterAll(async () => { await prisma.$disconnect(); });
 describe('Stage 1 authentication and roles', () => {
   it('signs up a student, creates the student profile and returns a token', async () => {
     const response = await request(app).post('/api/v1/auth/signup').send({
-      email: 'student@oau.edu.ng', password: 'strong-password', full_name: 'Test Student', role: 'student'
+      email: 'student@oau.edu.ng', matriculation_number: 'CSC/2024/118',
+      password: 'strong-password', full_name: 'Test Student', role: 'student'
     });
     expect(response.status).toBe(201);
     expect(response.body.success).toBe(true);
     expect(response.body.data.user.studentCode).toMatch(/^OAUC-[A-Z0-9]{6}$/);
     expect(response.body.data.user.passwordHash).toBeUndefined();
+    expect(response.body.data.user.matriculationNumber).toBe('CSC/2024/118');
     expect(typeof response.body.data.token).toBe('string');
     const profile = await prisma.studentProfile.findUnique({ where: { userId: response.body.data.user.id } });
     expect(profile).not.toBeNull();
@@ -37,24 +40,48 @@ describe('Stage 1 authentication and roles', () => {
     const invalid = await request(app).post('/api/v1/auth/signup').send({ email: 'bad', password: 'short', full_name: '', role: 'admin' });
     expect(invalid.status).toBe(400);
     expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
-    const payload = { email: 'same@oau.edu.ng', password: 'strong-password', full_name: 'Student', role: 'student' };
+    const payload = {
+      email: 'same@oau.edu.ng',
+      matriculation_number: 'CSC/2024/119',
+      password: 'strong-password',
+      full_name: 'Student',
+      role: 'student',
+    };
     expect((await request(app).post('/api/v1/auth/signup').send(payload)).status).toBe(201);
     const duplicate = await request(app).post('/api/v1/auth/signup').send(payload);
     expect(duplicate.status).toBe(409);
   });
 
   it('logs in with valid credentials and rejects invalid credentials', async () => {
-    await request(app).post('/api/v1/auth/signup').send({ email: 'login@oau.edu.ng', password: 'strong-password', full_name: 'Login Student', role: 'student' });
-    const success = await request(app).post('/api/v1/auth/login').send({ email: 'LOGIN@OAU.EDU.NG', password: 'strong-password' });
+    await request(app).post('/api/v1/auth/signup').send({
+      email: 'login@oau.edu.ng',
+      matriculation_number: 'CSC/2024/120',
+      password: 'strong-password',
+      full_name: 'Login Student',
+      role: 'student',
+    });
+    const success = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'csc/2024/120',
+      password: 'strong-password',
+    });
     expect(success.status).toBe(200);
     expect(success.body.data.token).toBeTruthy();
-    const failure = await request(app).post('/api/v1/auth/login').send({ email: 'login@oau.edu.ng', password: 'wrong-password' });
+    const failure = await request(app).post('/api/v1/auth/login').send({
+      identifier: 'CSC/2024/120',
+      password: 'wrong-password',
+    });
     expect(failure.status).toBe(401);
     expect(failure.body.error.code).toBe('INVALID_CREDENTIALS');
   });
 
   it('allows authenticated students to access GET /me and blocks tutor-only role access', async () => {
-    const signup = await request(app).post('/api/v1/auth/signup').send({ email: 'role@oau.edu.ng', password: 'strong-password', full_name: 'Role Student', role: 'student' });
+    const signup = await request(app).post('/api/v1/auth/signup').send({
+      email: 'role@oau.edu.ng',
+      matriculation_number: 'CSC/2024/121',
+      password: 'strong-password',
+      full_name: 'Role Student',
+      role: 'student',
+    });
     const token = signup.body.data.token as string;
     const me = await request(app).get('/api/v1/me').set('Authorization', `Bearer ${token}`);
     expect(me.status).toBe(200);
@@ -72,7 +99,13 @@ describe('Stage 1 authentication and roles', () => {
 
   it('requires a bearer token for GET /me and validates student profile updates', async () => {
     expect((await request(app).get('/api/v1/me')).status).toBe(401);
-    const signup = await request(app).post('/api/v1/auth/signup').send({ email: 'profile@oau.edu.ng', password: 'strong-password', full_name: 'Profile Student', role: 'student' });
+    const signup = await request(app).post('/api/v1/auth/signup').send({
+      email: 'profile@oau.edu.ng',
+      matriculation_number: 'CSC/2024/122',
+      password: 'strong-password',
+      full_name: 'Profile Student',
+      role: 'student',
+    });
     const token = signup.body.data.token as string;
     const invalid = await request(app).patch('/api/v1/me/profile').set('Authorization', `Bearer ${token}`).send({ level: 600 });
     expect(invalid.status).toBe(400);

@@ -17,7 +17,7 @@ export async function savePayoutAccount(tutorId: string, input: { bank_code: str
   const profile = await prisma.tutorProfile.findUnique({ where: { userId: tutorId } });
   if (profile?.splitPaymentReference && profile.bankCode === input.bank_code
     && profile.accountNumber === input.account_number && profile.accountName === input.account_name) {
-    return profile;
+    return { configured: true };
   }
   const novacInput: CreatePayoutAccountInput = {
     displayName: profile?.displayName || tutor.fullName,
@@ -27,7 +27,7 @@ export async function savePayoutAccount(tutorId: string, input: { bank_code: str
     platformFeePercent: env.PLATFORM_FEE_PERCENT,
   };
   const payout = await novacClient.createPayoutAccount(novacInput);
-  return prisma.tutorProfile.upsert({
+  await prisma.tutorProfile.upsert({
     where: { userId: tutorId },
     create: {
       userId: tutorId, bankCode: input.bank_code, accountNumber: input.account_number,
@@ -37,8 +37,8 @@ export async function savePayoutAccount(tutorId: string, input: { bank_code: str
       bankCode: input.bank_code, accountNumber: input.account_number,
       accountName: input.account_name, splitPaymentReference: payout.splitPaymentReference,
     },
-    select: { bankCode: true, accountNumber: true, accountName: true, splitPaymentReference: true },
   });
+  return { configured: true };
 }
 
 export async function startEnrolment(studentId: string, tutorialId: string) {

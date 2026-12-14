@@ -7,8 +7,8 @@ import { PrismaClient, TutorialStatus, NewsScope, UserRole } from '@prisma/clien
 const prisma = new PrismaClient();
 
 type SeedData = {
-  tutors: Array<{ id: string; email: string; password: string; full_name: string; phone?: string; display_name?: string; bio?: string }>;
-  students: Array<{ id: string; email: string; password: string; full_name: string; phone?: string; student_code: string; faculty?: string; department?: string; level?: number; courses?: string[] }>;
+  tutors: Array<{ id: string; email: string; password: string; full_name: string; phone?: string; matriculation_number?: string; display_name?: string; bio?: string }>;
+  students: Array<{ id: string; email: string; password: string; full_name: string; phone?: string; matriculation_number?: string; student_code: string; faculty?: string; department?: string; level?: number; courses?: string[] }>;
   tutorials: Array<{ id: string; tutor_email: string; title: string; description: string; course_code?: string; price_kobo: number; billing_period_days: number; capacity?: number | null; status?: 'draft' | 'published' | 'closed'; schedule_slots?: Array<{ day_of_week: number; start_time: string; end_time: string; location: string }> }>;
   news_posts: Array<{ id: string; author_email: string; title: string; body: string; scope: 'general' | 'faculty' | 'department' | 'course'; faculty?: string; department?: string; course_code?: string; levels?: number[] }>;
 };
@@ -20,10 +20,11 @@ async function main() {
 
   for (const tutor of data.tutors) {
     const passwordHash = await bcrypt.hash(tutor.password, 12);
+    const matriculationNumber = tutor.matriculation_number?.trim().toUpperCase().replace(/[\s-]+/g, '') || undefined;
     const user = await prisma.user.upsert({
       where: { email: tutor.email },
-      update: { fullName: tutor.full_name, phone: tutor.phone, passwordHash, role: UserRole.tutor },
-      create: { id: tutor.id, email: tutor.email, passwordHash, fullName: tutor.full_name, phone: tutor.phone, role: UserRole.tutor },
+      update: { fullName: tutor.full_name, phone: tutor.phone, passwordHash, role: UserRole.tutor, ...(matriculationNumber ? { matriculationNumber } : {}) },
+      create: { id: tutor.id, email: tutor.email, passwordHash, fullName: tutor.full_name, phone: tutor.phone, role: UserRole.tutor, ...(matriculationNumber ? { matriculationNumber } : {}) },
     });
     userIds.set(tutor.email, user.id);
     await prisma.tutorProfile.upsert({
@@ -35,10 +36,11 @@ async function main() {
 
   for (const student of data.students) {
     const passwordHash = await bcrypt.hash(student.password, 12);
+    const matriculationNumber = student.matriculation_number?.trim().toUpperCase().replace(/[\s-]+/g, '') || undefined;
     const user = await prisma.user.upsert({
       where: { email: student.email },
-      update: { fullName: student.full_name, phone: student.phone, passwordHash, studentCode: student.student_code, role: UserRole.student },
-      create: { id: student.id, email: student.email, passwordHash, fullName: student.full_name, phone: student.phone, studentCode: student.student_code, role: UserRole.student },
+      update: { fullName: student.full_name, phone: student.phone, passwordHash, studentCode: student.student_code, role: UserRole.student, ...(matriculationNumber ? { matriculationNumber } : {}) },
+      create: { id: student.id, email: student.email, passwordHash, fullName: student.full_name, phone: student.phone, studentCode: student.student_code, role: UserRole.student, ...(matriculationNumber ? { matriculationNumber } : {}) },
     });
     userIds.set(student.email, user.id);
     await prisma.studentProfile.upsert({
