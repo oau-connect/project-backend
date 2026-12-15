@@ -6,12 +6,13 @@ import { env } from '../src/common/config/env';
 
 jest.mock('../src/common/database/prisma', () => ({
   prisma: {
+    user: { findFirst: jest.fn() },
     tutorial: {
       create: jest.fn(), findUnique: jest.fn(), update: jest.fn(), findMany: jest.fn(),
       findFirst: jest.fn(), count: jest.fn(),
     },
     scheduleSlot: { deleteMany: jest.fn() },
-    enrolment: { findUnique: jest.fn() },
+    enrolment: { findUnique: jest.fn(), findMany: jest.fn() },
     tutorProfile: { findUnique: jest.fn() },
     $transaction: jest.fn(),
   },
@@ -19,10 +20,12 @@ jest.mock('../src/common/database/prisma', () => ({
 
 import { prisma } from '../src/common/database/prisma';
 const db = prisma as unknown as {
+  user: { findFirst: jest.Mock };
   tutorial: { create: jest.Mock; findUnique: jest.Mock; update: jest.Mock; findMany: jest.Mock; findFirst: jest.Mock; count: jest.Mock };
   scheduleSlot: { deleteMany: jest.Mock };
-  enrolment: { findUnique: jest.Mock };
+  enrolment: { findUnique: jest.Mock; findMany: jest.Mock };
   tutorProfile: { findUnique: jest.Mock };
+  $transaction: jest.Mock;
 };
 
 const token = (role: UserRole, subject = 'b6a3d6b0-1d8d-4a0d-8a53-1acbf4b50a11') =>
@@ -40,7 +43,10 @@ const validBody = {
   ],
 };
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  db.$transaction.mockImplementation((queries: Promise<unknown>[]) => Promise.all(queries));
+});
 
 describe('Stage 2 tutorials', () => {
   it('allows tutors to create a tutorial with schedule slots', async () => {
@@ -98,6 +104,99 @@ describe('Stage 2 tutorials', () => {
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('VALIDATION_ERROR');
     expect(db.tutorial.create).not.toHaveBeenCalled();
+  });
+
+  it('returns actual schedule availability and the authenticated student enrolment status', async () => {
+    const tutorialId = '11111111-1111-4111-8111-111111111111';
+    const paidUntil = new Date(Date.now() + 10 * 86_400_000);
+    db.tutorial.findMany.mockResolvedValue([{
+      id: tutorialId,
+      capacity: 8,
+      _count: { enrolments: 3 },
+      tutor: { id: 'tutor-id', fullName: 'Tutor Name', tutorProfile: null },
+      scheduleSlots: [{ dayOfWeek: 3, startTime: '11:00', endTime: '12:00', location: 'LT1' }],
+    }]);
+    db.tutorial.count.mockResolvedValue(1);
+    db.enrolment.findMany.mockResolvedValue([{
+      tutorialId,
+      status: 'active',
+      paidUntil,
+    }]);
+
+    const response = await request(app).get('/api/v1/tutorials?search=PHY&dayOfWeek=3')
+      .set('Authorization', `Bearer ${token(UserRole.student)}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.items[0]).toEqual(expect.objectContaining({
+      enrolledCount: 3,
+      remainingSeats: 5,
+      enrolmentStatus: 'active',
+      scheduleSlots: [expect.objectContaining({ dayOfWeek: 3, location: 'LT1' })],
+    }));
+    expect(db.tutorial.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        AND: expect.arrayContaining([
+          expect.objectContaining({ scheduleSlots: { some: { dayOfWeek: 3 } } }),
+        ]),
+      }),
+    }));
+  });
+
+  it('returns tutor profiles without payout fields and only published tutorials', async () => {
+    const tutorId = 'b6a3d6b0-1d8d-4a0d-8a53-1acbf4b50a11';
+    db.user.findFirst.mockResolvedValue({
+      id: tutorId,
+      fullName: 'Tutor Name',
+      tutorProfile: { displayName: 'Tutor Display', bio: 'A real profile', isVerified: false },
+      tutorials: [{
+        id: '11111111-1111-4111-8111-111111111111',
+        title: 'PHY 102',
+        capacity: null,
+        _count: { enrolments: 1 },
+        tutor: { id: tutorId, fullName: 'Tutor Name' },
+        scheduleSlots: [],
+      }],
+    });
+    db.enrolment.findMany.mockResolvedValue([]);
+
+    const response = await request(app).get(`/api/v1/tutors/${tutorId}`)
+      .set('Authorization', `Bearer ${token(UserRole.student)}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual(expect.objectContaining({
+      id: tutorId,
+      displayName: 'Tutor Display',
+      bio: 'A real profile',
+      tutorials: [expect.objectContaining({ remainingSeats: null, enrolledCount: 1 })],
+    }));
+    expect(JSON.stringify(response.body.data)).not.toMatch(/bankCode|accountNumber|splitPaymentReference/i);
+    expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: tutorId, role: UserRole.tutor },
+    }));
+  });
+
+  it('returns published tutorial details with the viewer-specific enrolment state', async () => {
+    const tutorialId = '11111111-1111-4111-8111-111111111111';
+    const paidUntil = new Date(Date.now() + 10 * 86_400_000);
+    db.tutorial.findFirst.mockResolvedValue({
+      id: tutorialId,
+      title: 'PHY 102',
+      capacity: 4,
+      _count: { enrolments: 2 },
+      tutor: { id: 'tutor-id', fullName: 'Tutor Name', tutorProfile: null },
+      scheduleSlots: [],
+    });
+    db.enrolment.findUnique.mockResolvedValue({ status: 'active', paidUntil });
+
+    const response = await request(app).get(`/api/v1/tutorials/${tutorialId}`)
+      .set('Authorization', `Bearer ${token(UserRole.student)}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual(expect.objectContaining({
+      enrolledCount: 2,
+      remainingSeats: 2,
+      enrolmentStatus: 'active',
+    }));
   });
 
   it('prevents a tutor from updating another tutor\'s tutorial', async () => {

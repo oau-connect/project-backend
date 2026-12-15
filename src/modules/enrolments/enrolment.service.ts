@@ -11,6 +11,23 @@ export function calculatePlatformFee(amountKobo: number, percent = env.PLATFORM_
   return { platformFeeKobo, tutorShareKobo: amountKobo - platformFeeKobo };
 }
 
+function isUniqueConstraintError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
+}
+
+async function existingCheckout(enrolmentId: string) {
+  const payment = await prisma.payment.findFirst({
+    where: { enrolmentId, status: { in: [PaymentStatus.initiated, PaymentStatus.pending] } },
+    orderBy: { createdAt: 'desc' },
+    select: { reference: true, checkoutUrl: true, status: true },
+  });
+  if (!payment) return null;
+  if (payment.status === PaymentStatus.pending && payment.checkoutUrl) {
+    return { reference: payment.reference, checkoutUrl: payment.checkoutUrl };
+  }
+  throw new AppError(409, 'CHECKOUT_PENDING', 'A checkout for this enrolment is already being prepared');
+}
+
 export async function savePayoutAccount(tutorId: string, input: { bank_code: string; account_number: string; account_name: string }) {
   const tutor = await prisma.user.findUnique({ where: { id: tutorId }, select: { fullName: true } });
   if (!tutor) throw new AppError(404, 'USER_NOT_FOUND', 'Tutor was not found');
@@ -68,6 +85,14 @@ export async function startEnrolment(studentId: string, tutorialId: string) {
     enrolment = await prisma.enrolment.update({ where: { id: enrolment.id }, data: { status: EnrolmentStatus.expired } });
   }
 
+  if (enrolment) {
+    if (enrolment.status === EnrolmentStatus.cancelled || enrolment.status === EnrolmentStatus.refunded) {
+      throw new AppError(409, 'ENROLMENT_NOT_RENEWABLE', 'This enrolment cannot be reused');
+    }
+    const checkout = await existingCheckout(enrolment.id);
+    if (checkout) return { enrolmentId: enrolment.id, ...checkout };
+  }
+
   if (!enrolment || enrolment.status === EnrolmentStatus.cancelled || enrolment.status === EnrolmentStatus.refunded) {
     const activeCount = await prisma.enrolment.count({
       where: { tutorialId, status: EnrolmentStatus.active, paidUntil: { gt: now } },
@@ -75,10 +100,24 @@ export async function startEnrolment(studentId: string, tutorialId: string) {
     if (tutorial.capacity !== null && activeCount >= tutorial.capacity) {
       throw new AppError(409, 'FULL_CAPACITY', 'This tutorial has reached capacity');
     }
-    if (enrolment) throw new AppError(409, 'ENROLMENT_NOT_RENEWABLE', 'This enrolment cannot be reused');
-    enrolment = await prisma.enrolment.create({
-      data: { tutorialId, studentId, status: EnrolmentStatus.pending },
-    });
+    try {
+      enrolment = await prisma.enrolment.create({
+        data: { tutorialId, studentId, status: EnrolmentStatus.pending },
+      });
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) throw error;
+      const concurrentEnrolment = await prisma.enrolment.findUnique({
+        where: { tutorialId_studentId: { tutorialId, studentId } },
+      });
+      if (!concurrentEnrolment) throw error;
+      if (concurrentEnrolment.status === EnrolmentStatus.active &&
+        concurrentEnrolment.paidUntil && concurrentEnrolment.paidUntil.getTime() > now.getTime() + 7 * 86_400_000) {
+        throw new AppError(409, 'ALREADY_ACTIVE', 'Your enrolment is already active');
+      }
+      const checkout = await existingCheckout(concurrentEnrolment.id);
+      if (checkout) return { enrolmentId: concurrentEnrolment.id, ...checkout };
+      throw new AppError(409, 'ENROLMENT_PENDING', 'Your enrolment is already being prepared');
+    }
   }
 
   // A pending, expired or soon-to-expire enrolment is reused for renewal.

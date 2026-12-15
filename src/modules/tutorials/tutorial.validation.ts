@@ -52,6 +52,7 @@ export const updateTutorialSchema = z.object({
 export const tutorialListQuerySchema = z.object({
   search: z.string().trim().optional(),
   courseCode: z.string().trim().optional(),
+  dayOfWeek: z.coerce.number().int().min(0).max(6).optional(),
   minPrice: z.coerce.number().int().min(0).optional(),
   maxPrice: z.coerce.number().int().min(0).optional(),
   page: z.coerce.number().int().positive().default(1),
@@ -59,6 +60,8 @@ export const tutorialListQuerySchema = z.object({
 }).strict().refine((query) => query.minPrice === undefined || query.maxPrice === undefined || query.minPrice <= query.maxPrice, {
   message: 'minPrice cannot be greater than maxPrice', path: ['minPrice'],
 });
+
+export const publicTutorParamsSchema = z.object({ id: z.string().uuid() }).strict();
 
 export type CreateTutorialInput = z.infer<typeof createTutorialSchema>;
 export type UpdateTutorialInput = z.infer<typeof updateTutorialSchema>;

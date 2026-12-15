@@ -2,7 +2,7 @@ import type { Response } from 'express';
 import type { AuthenticatedRequest } from '../../common/middleware/authenticate';
 import { AppError } from '../../common/errors/app-error';
 import {
-  createTutorialSchema, tutorialListQuerySchema, updateTutorialSchema,
+  createTutorialSchema, publicTutorParamsSchema, tutorialListQuerySchema, updateTutorialSchema,
 } from './tutorial.validation';
 import * as tutorialService from './tutorial.service';
 
@@ -43,12 +43,21 @@ export async function close(req: AuthenticatedRequest, res: Response): Promise<v
 
 export async function listPublished(req: AuthenticatedRequest, res: Response): Promise<void> {
   const query = tutorialListQuerySchema.parse(req.query);
-  const data = await tutorialService.listPublishedTutorials(query);
+  const data = await tutorialService.listPublishedTutorials(query, {
+    userId: userId(req),
+    role: req.auth!.role,
+  });
   res.status(200).json({ success: true, data });
 }
 
 export async function details(req: AuthenticatedRequest, res: Response): Promise<void> {
   const data = await tutorialService.getTutorialDetails(tutorialId(req), userId(req), req.auth!.role);
+  res.status(200).json({ success: true, data });
+}
+
+export async function publicTutor(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { id } = publicTutorParamsSchema.parse(req.params);
+  const data = await tutorialService.getPublicTutorProfile(id, userId(req), req.auth!.role);
   res.status(200).json({ success: true, data });
 }
 
