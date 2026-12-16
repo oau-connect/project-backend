@@ -13,6 +13,7 @@ jest.mock('../src/common/database/prisma', () => ({
     },
     scheduleSlot: { deleteMany: jest.fn() },
     enrolment: { findUnique: jest.fn(), findMany: jest.fn() },
+    payment: { findMany: jest.fn() },
     tutorProfile: { findUnique: jest.fn() },
     $transaction: jest.fn(),
   },
@@ -24,6 +25,7 @@ const db = prisma as unknown as {
   tutorial: { create: jest.Mock; findUnique: jest.Mock; update: jest.Mock; findMany: jest.Mock; findFirst: jest.Mock; count: jest.Mock };
   scheduleSlot: { deleteMany: jest.Mock };
   enrolment: { findUnique: jest.Mock; findMany: jest.Mock };
+  payment: { findMany: jest.Mock };
   tutorProfile: { findUnique: jest.Mock };
   $transaction: jest.Mock;
 };
@@ -46,6 +48,7 @@ const validBody = {
 beforeEach(() => {
   jest.clearAllMocks();
   db.$transaction.mockImplementation((queries: Promise<unknown>[]) => Promise.all(queries));
+  db.payment.findMany.mockResolvedValue([]);
 });
 
 describe('Stage 2 tutorials', () => {
@@ -77,6 +80,9 @@ describe('Stage 2 tutorials', () => {
       .set('Authorization', `Bearer ${token(UserRole.tutor)}`).send({ ...validBody, price_kobo: -1 });
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    expect(response.body.error.details.fields).toEqual(expect.arrayContaining([
+      { path: 'price_kobo', message: expect.any(String) },
+    ]));
     expect(db.tutorial.create).not.toHaveBeenCalled();
   });
 
@@ -117,6 +123,10 @@ describe('Stage 2 tutorials', () => {
       scheduleSlots: [{ dayOfWeek: 3, startTime: '11:00', endTime: '12:00', location: 'LT1' }],
     }]);
     db.tutorial.count.mockResolvedValue(1);
+    db.payment.findMany.mockResolvedValue([
+      { enrolment: { tutorialId } },
+      { enrolment: { tutorialId } },
+    ]);
     db.enrolment.findMany.mockResolvedValue([{
       tutorialId,
       status: 'active',
@@ -129,7 +139,7 @@ describe('Stage 2 tutorials', () => {
     expect(response.status).toBe(200);
     expect(response.body.data.items[0]).toEqual(expect.objectContaining({
       enrolledCount: 3,
-      remainingSeats: 5,
+      remainingSeats: 3,
       enrolmentStatus: 'active',
       scheduleSlots: [expect.objectContaining({ dayOfWeek: 3, location: 'LT1' })],
     }));
@@ -214,6 +224,45 @@ describe('Stage 2 tutorials', () => {
       .set('Authorization', `Bearer ${token(UserRole.tutor)}`);
     expect(response.status).toBe(403);
     expect(db.tutorial.update).not.toHaveBeenCalled();
+  });
+
+  it('requires saved payout details before publishing a paid tutorial', async () => {
+    const tutorialId = '11111111-1111-4111-8111-111111111111';
+    db.tutorial.findUnique.mockResolvedValue({
+      id: tutorialId,
+      tutorId: 'b6a3d6b0-1d8d-4a0d-8a53-1acbf4b50a11',
+      status: 'draft',
+      priceKobo: 150000,
+    });
+    db.tutorProfile.findUnique.mockResolvedValue(null);
+
+    const response = await request(app).post(`/api/v1/tutorials/${tutorialId}/publish`)
+      .set('Authorization', `Bearer ${token(UserRole.tutor)}`);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('PAYOUT_ACCOUNT_REQUIRED');
+    expect(db.tutorProfile.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: 'b6a3d6b0-1d8d-4a0d-8a53-1acbf4b50a11' },
+    }));
+    expect(db.tutorial.update).not.toHaveBeenCalled();
+  });
+
+  it('preserves free tutorial publishing without payout details', async () => {
+    const tutorialId = '11111111-1111-4111-8111-111111111111';
+    db.tutorial.findUnique.mockResolvedValue({
+      id: tutorialId,
+      tutorId: 'b6a3d6b0-1d8d-4a0d-8a53-1acbf4b50a11',
+      status: 'draft',
+      priceKobo: 0,
+    });
+    db.tutorial.update.mockResolvedValue({ id: tutorialId, status: 'published' });
+
+    const response = await request(app).post(`/api/v1/tutorials/${tutorialId}/publish`)
+      .set('Authorization', `Bearer ${token(UserRole.tutor)}`);
+
+    expect(response.status).toBe(200);
+    expect(db.tutorProfile.findUnique).not.toHaveBeenCalled();
+    expect(db.tutorial.update).toHaveBeenCalled();
   });
 
   it('prevents a tutor from closing another tutor\'s tutorial', async () => {

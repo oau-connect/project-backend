@@ -1,11 +1,11 @@
-import { EnrolmentStatus, TutorialStatus, UserRole, Prisma } from '@prisma/client';
+import { EnrolmentStatus, PaymentStatus, TutorialStatus, UserRole, Prisma } from '@prisma/client';
 import { prisma } from '../../common/database/prisma';
 import { AppError } from '../../common/errors/app-error';
 import type { CreateTutorialInput, TutorialListQuery, UpdateTutorialInput } from './tutorial.validation';
 
-const activeEnrolmentFilter = (now: Date) => ({
+const activeEnrolmentFilter = (now: Date): Prisma.EnrolmentWhereInput => ({
   status: EnrolmentStatus.active,
-  paidUntil: { gt: now },
+  OR: [{ paidUntil: null }, { paidUntil: { gt: now } }],
 });
 
 type ViewerEnrolment = {
@@ -22,6 +22,7 @@ function serializeTutorialAvailability<T extends TutorialWithAvailabilityCount>(
   tutorial: T,
   enrolment: ViewerEnrolment | undefined,
   now: Date,
+  reservedCount = 0,
 ) {
   const { _count, ...publicTutorial } = tutorial;
   const enrolmentStatus = !enrolment
@@ -36,9 +37,27 @@ function serializeTutorialAvailability<T extends TutorialWithAvailabilityCount>(
     enrolledCount: _count.enrolments,
     remainingSeats: tutorial.capacity === null
       ? null
-      : Math.max(0, tutorial.capacity - _count.enrolments),
+      : Math.max(0, tutorial.capacity - _count.enrolments - reservedCount),
     enrolmentStatus,
   };
+}
+
+async function pendingReservationCounts(tutorialIds: string[], now: Date): Promise<Map<string, number>> {
+  if (tutorialIds.length === 0) return new Map();
+  const reservations = await prisma.payment.findMany({
+    where: {
+      status: { in: [PaymentStatus.initiated, PaymentStatus.pending] },
+      reservationExpiresAt: { gt: now },
+      enrolment: { tutorialId: { in: tutorialIds }, status: EnrolmentStatus.pending },
+    },
+    select: { enrolment: { select: { tutorialId: true } } },
+  });
+  const counts = new Map<string, number>();
+  for (const reservation of reservations) {
+    const tutorialId = reservation.enrolment.tutorialId;
+    counts.set(tutorialId, (counts.get(tutorialId) ?? 0) + 1);
+  }
+  return counts;
 }
 
 async function viewerEnrolments(
@@ -177,8 +196,14 @@ export async function listPublishedTutorials(
     prisma.tutorial.count({ where }),
   ]);
   const enrolments = await viewerEnrolments(viewer.userId, viewer.role, items.map((item) => item.id));
+  const reservations = await pendingReservationCounts(items.map((item) => item.id), now);
   return {
-    items: items.map((item) => serializeTutorialAvailability(item, enrolments.get(item.id), now)),
+    items: items.map((item) => serializeTutorialAvailability(
+      item,
+      enrolments.get(item.id),
+      now,
+      reservations.get(item.id) ?? 0,
+    )),
     page: query.page,
     limit: query.limit,
     total,
@@ -208,7 +233,8 @@ export async function getTutorialDetails(tutorialId: string, userId: string, rol
       select: { status: true, paidUntil: true },
     })
     : null;
-  return serializeTutorialAvailability(tutorial, enrolment ?? undefined, now);
+  const reservations = await pendingReservationCounts([tutorial.id], now);
+  return serializeTutorialAvailability(tutorial, enrolment ?? undefined, now, reservations.get(tutorial.id) ?? 0);
 }
 
 export async function getPublicTutorProfile(tutorId: string, userId: string, role: UserRole) {
@@ -237,6 +263,10 @@ export async function getPublicTutorProfile(tutorId: string, userId: string, rol
     role,
     tutor.tutorials.map((tutorial) => tutorial.id),
   );
+  const reservations = await pendingReservationCounts(
+    tutor.tutorials.map((tutorial) => tutorial.id),
+    now,
+  );
   return {
     id: tutor.id,
     fullName: tutor.fullName,
@@ -244,7 +274,12 @@ export async function getPublicTutorProfile(tutorId: string, userId: string, rol
     bio: tutor.tutorProfile?.bio ?? null,
     isVerified: tutor.tutorProfile?.isVerified ?? false,
     tutorials: tutor.tutorials.map((tutorial) =>
-      serializeTutorialAvailability(tutorial, enrolments.get(tutorial.id), now)),
+      serializeTutorialAvailability(
+        tutorial,
+        enrolments.get(tutorial.id),
+        now,
+        reservations.get(tutorial.id) ?? 0,
+      )),
   };
 }
 

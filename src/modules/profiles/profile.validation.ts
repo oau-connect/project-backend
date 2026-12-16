@@ -9,10 +9,7 @@ const studentProfileSchema = z.object({
 
 const tutorProfileSchema = z.object({
   display_name: z.string().trim().min(1).max(120).optional(),
-  bio: z.string().trim().max(2000).optional(),
-  bank_code: z.string().trim().min(1).max(20).optional(),
-  account_number: z.string().trim().min(1).max(30).optional(),
-  account_name: z.string().trim().min(1).max(120).optional()
+  bio: z.string().trim().max(2000).optional()
 }).strict().refine((value) => Object.keys(value).length > 0, 'At least one profile field is required');
 
 export function profileSchemaForRole(role: 'student' | 'tutor' | 'admin') {

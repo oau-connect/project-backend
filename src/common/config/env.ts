@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { paymentSafetyIssues } from './payment-safety';
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -17,7 +18,13 @@ const envSchema = z.object({
   NOVAC_SECRET_KEY: z.string().optional(),
   NOVAC_WEBHOOK_IPS: z.string().default('18.233.137.110'),
   SPLIT_ENABLED: z.string().default('false').transform((value) => value.toLowerCase() === 'true'),
-  PLATFORM_FEE_PERCENT: z.coerce.number().min(0).max(100).default(10)
+  PLATFORM_FEE_PERCENT: z.coerce.number().min(0).max(100).default(10),
+  PLATFORM_FEE_APPROVED: z.string().default('false').transform((value) => value.toLowerCase() === 'true'),
+}).superRefine((config, context) => {
+  const issues = paymentSafetyIssues(config);
+  for (const message of issues) {
+    context.addIssue({ code: 'custom', message });
+  }
 });
 
 const parsed = envSchema.safeParse(process.env);

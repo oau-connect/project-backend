@@ -11,6 +11,12 @@ export async function savePayoutAccount(req: AuthenticatedRequest, res: Response
   res.status(200).json({ success: true, data });
 }
 
+export async function getPayoutAccount(req: AuthenticatedRequest, res: Response): Promise<void> {
+  if (!req.auth) throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required');
+  const data = await service.getPayoutAccount(req.auth.userId);
+  res.status(200).json({ success: true, data });
+}
+
 export async function enrol(req: AuthenticatedRequest, res: Response): Promise<void> {
   if (!req.auth) throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required');
   const { id } = enrolTutorialParamsSchema.parse(req.params);

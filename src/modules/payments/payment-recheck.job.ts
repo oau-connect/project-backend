@@ -11,7 +11,12 @@ export async function runPaymentRecheck(now = new Date()): Promise<number> {
   const payments = await prisma.payment.findMany({
     where: {
       status: { in: [PaymentStatus.initiated, PaymentStatus.pending] },
-      createdAt: { lt: new Date(now.getTime() - THIRTY_SECONDS), gt: new Date(now.getTime() - TWENTY_FOUR_HOURS) },
+      OR: [
+        {
+          createdAt: { lt: new Date(now.getTime() - THIRTY_SECONDS), gt: new Date(now.getTime() - TWENTY_FOUR_HOURS) },
+        },
+        { reservationExpiresAt: { lte: now } },
+      ],
     },
     select: { reference: true },
   });

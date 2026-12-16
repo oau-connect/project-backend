@@ -1,4 +1,10 @@
-export type NovacPaymentStatus = 'pending' | 'successful' | 'failed' | 'abandoned';
+export type NovacPaymentStatus =
+  | 'pending'
+  | 'verification_pending'
+  | 'successful'
+  | 'failed'
+  | 'abandoned'
+  | 'reversed';
 
 export interface StartCheckoutInput {
   reference: string;

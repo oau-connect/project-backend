@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { EnrolmentStatus, PaymentEventSource, PaymentStatus, Prisma } from '@prisma/client';
 import { prisma } from '../../common/database/prisma';
 import { env } from '../../common/config/env';
@@ -5,15 +6,18 @@ import { novacClient } from '../../integrations/novac';
 import type { NovacPaymentStatus, VerifyPaymentResult } from '../../integrations/novac/novac.types';
 
 const DAY_MS = 86_400_000;
+const reservableStatuses = [PaymentStatus.initiated, PaymentStatus.pending];
 
 export function isNovacVerificationValid(
   verified: VerifyPaymentResult,
-  expected: { reference: string; amountKobo: number },
+  expected: { reference: string; amountKobo: number; currency: string },
 ): boolean {
   const expectedDomain = env.NODE_ENV === 'production' ? 'live' : 'test';
   return verified.reference === expected.reference
+    && Number.isFinite(verified.amountNaira)
     && verified.amountNaira === expected.amountKobo / 100
-    && verified.currency === 'NGN'
+    && expected.currency === 'NGN'
+    && verified.currency === expected.currency
     && verified.domain === expectedDomain;
 }
 
@@ -25,7 +29,11 @@ export async function verifyAndApplyPayment(
 ): Promise<{ paymentStatus: PaymentStatus | null; found: boolean }> {
   const payment = await prisma.payment.findUnique({
     where: { reference },
-    include: { enrolment: { select: { id: true, status: true, paidUntil: true } } },
+    include: {
+      enrolment: {
+        select: { id: true, status: true, paidUntil: true, tutorialId: true },
+      },
+    },
   });
   if (!payment) return { paymentStatus: null, found: false };
 
@@ -41,10 +49,12 @@ export async function verifyAndApplyPayment(
     } });
     throw error;
   }
-  const valid = isNovacVerificationValid(verified, { reference: payment.reference, amountKobo: payment.amountKobo });
+  const valid = isNovacVerificationValid(verified, {
+    reference: payment.reference,
+    amountKobo: payment.amountKobo,
+    currency: payment.currency,
+  });
   const now = new Date();
-  // Keep the audit record outside the state transaction so a later update
-  // failure cannot erase evidence that a verification request was made.
   await prisma.paymentEvent.create({ data: {
     paymentId: payment.id,
     reference,
@@ -53,17 +63,24 @@ export async function verifyAndApplyPayment(
   } });
 
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "tutorials" WHERE "id" = ${payment.enrolment.tutorialId}::uuid FOR UPDATE`);
     const current = await tx.payment.findUnique({
       where: { id: payment.id },
-      include: { enrolment: { select: { id: true, status: true, paidUntil: true } } },
+      include: {
+        enrolment: {
+          select: { id: true, status: true, paidUntil: true, tutorialId: true },
+        },
+      },
     });
     if (!current) return { paymentStatus: null, found: false };
-    if (current.status === PaymentStatus.reversed) return { paymentStatus: current.status, found: true };
+    if (current.status === PaymentStatus.reversed ||
+      current.status === PaymentStatus.reconciliation_required) {
+      return { paymentStatus: current.status, found: true };
+    }
 
-    // Reversal notifications are not sufficient by themselves: the payment must
-    // already be successful and its reference/amount/currency/domain must verify.
-    if (reversalRequested) {
-      if (valid && current.status === PaymentStatus.successful) {
+    if (reversalRequested || verified.status === 'reversed') {
+      if (valid && (verified.status === 'successful' || verified.status === 'reversed') &&
+        current.status === PaymentStatus.successful) {
         await tx.payment.update({ where: { id: current.id }, data: { status: PaymentStatus.reversed } });
         await tx.enrolment.update({ where: { id: current.enrolmentId }, data: {
           status: EnrolmentStatus.refunded,
@@ -71,45 +88,143 @@ export async function verifyAndApplyPayment(
         } });
         return { paymentStatus: PaymentStatus.reversed, found: true };
       }
+      if (valid && verified.status === 'reversed') {
+        await tx.payment.update({
+          where: { id: current.id },
+          data: { status: PaymentStatus.reversed, reservationExpiresAt: null },
+        });
+        if (current.enrolment.status === EnrolmentStatus.pending) {
+          await tx.enrolment.update({
+            where: { id: current.enrolmentId },
+            data: { status: EnrolmentStatus.expired },
+          });
+        }
+        return { paymentStatus: PaymentStatus.reversed, found: true };
+      }
       return { paymentStatus: current.status, found: true };
     }
 
-    // Successful/reversed are final. Failed and abandoned are deliberately
-    // non-final so a later verified success can still grant the paid period.
-    if (current.status === PaymentStatus.successful) return { paymentStatus: current.status, found: true };
-    if (verified.status === 'successful' && valid) {
+    if (current.status === PaymentStatus.successful) {
+      return { paymentStatus: current.status, found: true };
+    }
+
+    if (verified.status === 'successful') {
+      if (!valid || !current.reservationExpiresAt || current.reservationExpiresAt <= now) {
+        await tx.payment.update({
+          where: { id: current.id },
+          data: { status: PaymentStatus.reconciliation_required },
+        });
+        return { paymentStatus: PaymentStatus.reconciliation_required, found: true };
+      }
+
+      const activeEnrolment = current.enrolment.status === EnrolmentStatus.active &&
+        (!current.enrolment.paidUntil || current.enrolment.paidUntil > now);
+      if (current.enrolment.status === EnrolmentStatus.pending) {
+        const [activeCount, otherReservationCount] = await Promise.all([
+          tx.enrolment.count({
+            where: {
+              tutorialId: current.enrolment.tutorialId,
+              status: EnrolmentStatus.active,
+              OR: [{ paidUntil: null }, { paidUntil: { gt: now } }],
+            },
+          }),
+          tx.payment.count({
+            where: {
+              id: { not: current.id },
+              status: { in: reservableStatuses },
+              reservationExpiresAt: { gt: now },
+              enrolment: { tutorialId: current.enrolment.tutorialId, status: EnrolmentStatus.pending },
+            },
+          }),
+        ]);
+        const tutorial = await tx.tutorial.findUnique({
+          where: { id: current.enrolment.tutorialId },
+          select: { capacity: true },
+        });
+        if (!tutorial || (tutorial.capacity !== null && activeCount + otherReservationCount >= tutorial.capacity)) {
+          await tx.payment.update({
+            where: { id: current.id },
+            data: { status: PaymentStatus.reconciliation_required },
+          });
+          return { paymentStatus: PaymentStatus.reconciliation_required, found: true };
+        }
+      } else if (!activeEnrolment) {
+        await tx.payment.update({
+          where: { id: current.id },
+          data: { status: PaymentStatus.reconciliation_required },
+        });
+        return { paymentStatus: PaymentStatus.reconciliation_required, found: true };
+      }
+
       const baseDate = current.enrolment.paidUntil && current.enrolment.paidUntil > now
         ? current.enrolment.paidUntil : now;
       const paidUntil = new Date(baseDate.getTime() + current.periodDaysGranted * DAY_MS);
-      await tx.payment.update({ where: { id: current.id }, data: { status: PaymentStatus.successful, confirmedAt: now } });
-      await tx.enrolment.update({ where: { id: current.enrolmentId }, data: { status: EnrolmentStatus.active, paidUntil } });
+      await tx.payment.update({
+        where: { id: current.id },
+        data: { status: PaymentStatus.successful, confirmedAt: now, reservationExpiresAt: null },
+      });
+      await tx.enrolment.update({
+        where: { id: current.enrolmentId },
+        data: { status: EnrolmentStatus.active, paidUntil },
+      });
       return { paymentStatus: PaymentStatus.successful, found: true };
     }
 
     if (verified.reference === current.reference && verified.status === 'failed') {
-      await tx.payment.update({ where: { id: current.id }, data: { status: PaymentStatus.failed } });
+      await tx.payment.update({
+        where: { id: current.id },
+        data: { status: PaymentStatus.failed, reservationExpiresAt: null },
+      });
       return { paymentStatus: PaymentStatus.failed, found: true };
     }
     if (verified.reference === current.reference && (verified.status as NovacPaymentStatus) === 'abandoned') {
-      await tx.payment.update({ where: { id: current.id }, data: { status: PaymentStatus.abandoned } });
+      await tx.payment.update({
+        where: { id: current.id },
+        data: { status: PaymentStatus.abandoned, reservationExpiresAt: null },
+      });
       return { paymentStatus: PaymentStatus.abandoned, found: true };
     }
-    if (verified.reference === current.reference && verified.status === 'pending') {
-      await tx.payment.update({ where: { id: current.id }, data: { status: PaymentStatus.pending } });
+    if (verified.reference === current.reference &&
+      (verified.status === 'pending' || verified.status === 'verification_pending')) {
+      await tx.payment.update({
+        where: { id: current.id },
+        data: { status: PaymentStatus.pending },
+      });
       return { paymentStatus: PaymentStatus.pending, found: true };
     }
-    // Amount/domain/currency mismatches must never confirm a payment.
     return { paymentStatus: current.status, found: true };
   });
 }
 
 export async function recordWebhookEvent(reference: string, rawPayload: unknown): Promise<boolean> {
   const payment = await prisma.payment.findUnique({ where: { reference }, select: { id: true } });
-  await prisma.paymentEvent.create({ data: {
-    paymentId: payment?.id ?? null,
-    reference,
-    source: PaymentEventSource.webhook,
-    rawPayload: rawPayload as Prisma.InputJsonValue,
-  } });
+  const eventKey = createHash('sha256')
+    .update(`${reference}:${canonicalJson(rawPayload)}`)
+    .digest('hex');
+  try {
+    await prisma.paymentEvent.create({ data: {
+      paymentId: payment?.id ?? null,
+      reference,
+      source: PaymentEventSource.webhook,
+      eventKey,
+      rawPayload: rawPayload as Prisma.InputJsonValue,
+    } });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) return false;
+    throw error;
+  }
   return Boolean(payment);
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (typeof value === 'object' && value !== null) {
+    const entries = Object.entries(value).sort(([first], [second]) => first.localeCompare(second));
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
 }

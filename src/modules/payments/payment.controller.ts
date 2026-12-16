@@ -7,6 +7,10 @@ import * as service from './payment.service';
 export async function status(req: AuthenticatedRequest, res: Response): Promise<void> {
   if (!req.auth) throw new AppError(401, 'UNAUTHORIZED', 'Authentication is required');
   const { reference } = paymentReferenceSchema.parse(req.params);
-  const data = await service.getPaymentStatus(reference, req.auth.userId);
+  const recheckParam = req.query.recheck;
+  if (recheckParam !== undefined && recheckParam !== 'true' && recheckParam !== 'false') {
+    throw new AppError(400, 'INVALID_RECHECK', 'The recheck query parameter must be true or false');
+  }
+  const data = await service.getPaymentStatus(reference, req.auth.userId, recheckParam === 'true');
   res.status(200).json({ success: true, data });
 }

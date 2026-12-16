@@ -33,7 +33,9 @@ enum PaymentStatus {
   successful
   failed
   abandoned
+  expired
   reversed
+  reconciliation_required
 }
 
 enum PaymentEventSource {
@@ -167,6 +169,7 @@ model Payment {
   amountKobo        Int           @map("amount_kobo")
   currency          String        @default("NGN")
   status            PaymentStatus @default(initiated)
+  reservationExpiresAt DateTime?  @map("reservation_expires_at") @db.Timestamptz(6)
   platformFeeKobo   Int           @map("platform_fee_kobo")
   tutorShareKobo    Int           @map("tutor_share_kobo")
   checkoutUrl       String?       @map("checkout_url")
@@ -177,12 +180,14 @@ model Payment {
   events            PaymentEvent[]
 
   @@map("payments")
+  @@index([status, reservationExpiresAt])
 }
 
 model PaymentEvent {
   id         String            @id @default(uuid()) @db.Uuid
   paymentId  String?           @map("payment_id") @db.Uuid
   reference  String
+  eventKey   String?           @unique @map("event_key")
   source     PaymentEventSource
   rawPayload Json              @map("raw_payload")
   createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)

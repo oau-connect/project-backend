@@ -62,9 +62,6 @@ export async function updateProfile(userId: string, role: UserRole, input: Recor
       data: {
         displayName: input.display_name as string | undefined,
         bio: input.bio as string | undefined,
-        bankCode: input.bank_code as string | undefined,
-        accountNumber: input.account_number as string | undefined,
-        accountName: input.account_name as string | undefined,
       },
       select: {
         userId: true,
