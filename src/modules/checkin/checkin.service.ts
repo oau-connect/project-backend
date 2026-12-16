@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AttendanceMethod, EnrolmentStatus, UserRole } from '@prisma/client';
 import { env } from '../../common/config/env';
 import { prisma } from '../../common/database/prisma';
+import { AppError } from '../../common/errors/app-error';
 
 export type CheckinFailureReason = 'INVALID_CODE' | 'NOT_YOUR_TUTORIAL' | 'NOT_ENROLLED' | 'EXPIRED' | 'ALREADY_CHECKED_IN';
 export type CheckinResult = { allowed: true; reason: null; student: { name: string; level: number | null; department: string | null } } |
@@ -24,8 +25,47 @@ export function verifySignedStudentCode(code: string): string | null {
   return studentCode;
 }
 
-function utcClassDate(now: Date): Date {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+function timeZoneOffsetMs(date: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  const localAsUtc = Date.UTC(
+    Number(values.year),
+    Number(values.month) - 1,
+    Number(values.day),
+    Number(values.hour),
+    Number(values.minute),
+    Number(values.second),
+  );
+  return localAsUtc - date.getTime();
+}
+
+export function getLagosDayWindow(now = new Date()): { date: string; start: Date; end: Date } {
+  const timeZone = 'Africa/Lagos';
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  const year = Number(values.year);
+  const month = Number(values.month);
+  const day = Number(values.day);
+  const date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const utcMidnight = Date.UTC(year, month - 1, day);
+  const nextUtcMidnight = Date.UTC(year, month - 1, day + 1);
+  const start = new Date(utcMidnight - timeZoneOffsetMs(new Date(utcMidnight), timeZone));
+  const end = new Date(nextUtcMidnight - timeZoneOffsetMs(new Date(nextUtcMidnight), timeZone));
+  return { date, start, end };
 }
 
 async function expireIfNeeded(enrolment: { id: string; status: EnrolmentStatus; paidUntil: Date | null }, now: Date) {
@@ -61,13 +101,18 @@ async function performCheckin(input: { studentId: string | null; tutorialId: str
     return { allowed: false, reason: 'EXPIRED', student: studentSummary };
   }
 
-  const classDate = utcClassDate(now);
-  const existing = await prisma.attendance.findUnique({ where: { enrolmentId_classDate: { enrolmentId: enrolment.id, classDate } }, select: { id: true } });
+  // Historical class_date values use UTC. The recorded instant identifies their Lagos day.
+  const { date, start, end } = getLagosDayWindow(now);
+  const classDate = new Date(date + 'T00:00:00.000Z');
+  const existing = await prisma.attendance.findFirst({
+    where: { enrolmentId: enrolment.id, createdAt: { gte: start, lt: end } },
+    select: { id: true },
+  });
   if (existing) return { allowed: false, reason: 'ALREADY_CHECKED_IN', student: studentSummary };
   try {
     await prisma.attendance.create({ data: {
       enrolmentId: enrolment.id, tutorialId: input.tutorialId, studentId: input.studentId,
-      recordedBy: input.tutorId, method: input.method, classDate,
+      recordedBy: input.tutorId, method: input.method, classDate, createdAt: now,
     } });
   } catch (error) {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002') {
@@ -157,4 +202,63 @@ export async function getStudentReminders(studentId: string) {
     if (item.paidUntil <= until) reminders.push({ enrolmentId: item.id, tutorialId: item.tutorial.id, tutorialTitle: item.tutorial.title, paidUntil: item.paidUntil });
   }
   return reminders;
+}
+
+export async function getTutorTutorialParticipants(tutorialId: string, tutorId: string, now = new Date()) {
+  const tutorial = await prisma.tutorial.findFirst({
+    where: { id: tutorialId, tutorId },
+    select: { id: true },
+  });
+  if (!tutorial) throw new AppError(404, 'TUTORIAL_NOT_FOUND', 'Tutorial not found');
+
+  const { date, start, end } = getLagosDayWindow(now);
+  const [enrolments, todaysAttendance] = await Promise.all([
+    prisma.enrolment.findMany({
+      where: {
+        tutorialId,
+        status: EnrolmentStatus.active,
+        paidUntil: { gt: now },
+        student: { is: { role: UserRole.student } },
+      },
+      select: {
+        student: {
+          select: {
+            id: true,
+            fullName: true,
+            studentCode: true,
+            studentProfile: { select: { level: true, department: true } },
+          },
+        },
+        attendance: {
+          orderBy: { createdAt: 'desc' },
+          take: 20,
+          select: { createdAt: true, method: true },
+        },
+      },
+    }),
+    prisma.attendance.findMany({
+      where: { tutorialId, createdAt: { gte: start, lt: end } },
+      select: { studentId: true },
+    }),
+  ]);
+  const checkedInStudentIds = new Set(todaysAttendance.map(({ studentId }) => studentId));
+  const participants = enrolments.map(({ student, attendance }) => ({
+    studentId: student.id,
+    studentCode: student.studentCode,
+    fullName: student.fullName,
+    level: student.studentProfile?.level ?? null,
+    department: student.studentProfile?.department ?? null,
+    attendanceStatus: checkedInStudentIds.has(student.id) ? 'checked_in' as const : 'absent' as const,
+    attendanceHistory: attendance.map(({ createdAt, method }) => ({ createdAt, method })),
+  })).sort((first, second) => first.fullName.localeCompare(second.fullName));
+  const checkedInToday = participants.filter(({ attendanceStatus }) => attendanceStatus === 'checked_in').length;
+
+  return {
+    tutorialId: tutorial.id,
+    attendanceDate: date,
+    totalEnrolled: participants.length,
+    checkedInToday,
+    absentToday: participants.length - checkedInToday,
+    participants,
+  };
 }

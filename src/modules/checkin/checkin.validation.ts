@@ -12,3 +12,7 @@ export const manualCheckinSchema = z.object({
 }).strict().refine((value) => Boolean(value.studentCode) !== Boolean(value.studentId), {
   message: 'Provide exactly one of studentCode or studentId',
 });
+
+export const tutorialParticipantsParamsSchema = z.object({
+  tutorialId: z.string().uuid(),
+});

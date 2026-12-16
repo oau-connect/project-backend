@@ -15,6 +15,7 @@ import { enrolmentRouter } from './modules/enrolments/enrolment.routes';
 import { paymentRouter } from './modules/payments/payment.routes';
 import { webhookRouter } from './modules/payments/webhook.routes';
 import { checkinRouter } from './modules/checkin/checkin.routes';
+import { tutorAnalyticsRouter } from './modules/analytics/tutor-analytics.routes';
 
 export const app = express();
 app.set('trust proxy', env.TRUST_PROXY_HOPS);
@@ -27,6 +28,7 @@ app.use('/api/v1/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standar
 
 app.use('/api/v1', healthRouter);
 app.use('/api/v1/auth', authRouter);
+app.use('/api/v1', tutorAnalyticsRouter);
 app.use('/api/v1', profileRouter);
 app.use('/api/v1', tutorialRouter);
 app.use('/api/v1', newsRouter);

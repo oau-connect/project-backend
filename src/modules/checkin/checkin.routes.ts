@@ -11,3 +11,4 @@ checkinRouter.get('/me/id', authorize(UserRole.student), asyncHandler(controller
 checkinRouter.get('/me/reminders', authorize(UserRole.student), asyncHandler(controller.reminders));
 checkinRouter.post('/checkin', authorize(UserRole.tutor), asyncHandler(controller.checkin));
 checkinRouter.post('/checkin/manual', authorize(UserRole.tutor), asyncHandler(controller.manualCheckin));
+checkinRouter.get('/tutor/tutorials/:tutorialId/participants', authorize(UserRole.tutor), asyncHandler(controller.tutorialParticipants));
